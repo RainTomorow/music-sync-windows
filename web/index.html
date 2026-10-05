@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Music Sync</title>
+<style>
+  :root {
+    --bg: #121212; --surface: #1e1e1e; --surface2: #2a2a2a; --text: #e6e1e5; --muted: #9a969c;
+    --primary: #b39ddb; --primary-text: #1d1230; --selected: #3d3456; --error: #f2b8b5; --ok: #a5d6a7;
+    --border: #3a3a3a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 20px 16px 32px; }
+  h1 { font-size: 22px; margin: 0 0 16px; font-weight: 600; }
+  h2 { font-size: 17px; margin: 0 0 4px; font-weight: 600; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  label { display: block; color: var(--muted); font-size: 12px; margin: 8px 0 3px; }
+  input[type=text], input[type=number] {
+    width: 100%; background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 9px; font: inherit;
+  }
+  input:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > .grow { flex: 1; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  details summary { cursor: pointer; color: var(--muted); margin-top: 10px; user-select: none; }
+  button {
+    font: inherit; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2);
+    color: var(--text); padding: 7px 14px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--primary); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--primary); color: var(--primary-text); border-color: var(--primary); font-weight: 600; }
+  .sync-buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px; }
+  .sync-buttons button { height: 52px; }
+  .sync-buttons small { display: block; font-weight: 400; opacity: .8; font-size: 11px; }
+  progress { width: 100%; height: 8px; accent-color: var(--primary); }
+  #status { margin: 8px 0; white-space: pre-wrap; }
+  #status.error { color: var(--error); }
+  #log {
+    background: #0c0c0c; border: 1px solid var(--border); border-radius: 6px; height: 190px; overflow: auto;
+    padding: 8px; font: 12px/1.4 Consolas, monospace; color: #c9c9c9; white-space: pre-wrap; margin: 0;
+  }
+  .msg { color: var(--error); font-size: 13px; min-height: 18px; margin-top: 6px; }
+  .msg.ok { color: var(--ok); }
+  .hidden { display: none !important; }
+  .panel-actions { display: flex; gap: 8px; margin: 10px 0; }
+  .list { max-height: 50vh; overflow: auto; }
+  .conflict { background: var(--surface2); border-radius: 8px; padding: 10px; margin-bottom: 8px; }
+  .conflict .name { font-weight: 600; margin-bottom: 6px; word-break: break-all; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .side { border: 1px solid var(--border); border-radius: 8px; padding: 8px; cursor: pointer; background: var(--surface); }
+  .side.selected { background: var(--selected); border-color: var(--primary); }
+  .side .title { font-weight: 600; font-size: 13px; }
+  .side .meta { font-size: 11px; color: var(--muted); }
+  .badge { color: var(--primary); font-weight: 600; }
+  .del-row { display: flex; gap: 8px; align-items: flex-start; padding: 5px 2px; cursor: pointer; }
+  .del-row .file { word-break: break-all; }
+  .del-row .meta { font-size: 11px; color: var(--muted); }
+  .section-title { font-weight: 600; margin-top: 10px; }
+  .section-note { font-size: 12px; color: var(--muted); }
+  .section-note.warn { color: var(--error); }
+  .big { width: 100%; height: 46px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Music Sync</h1>
+
+  <!-- Settings -->
+  <section class="card" id="settings">
+    <label for="localDir">Music folder on this PC</label>
+    <div class="row">
+      <input class="grow" type="text" id="localDir" placeholder="D:\Music" spellcheck="false">
+      <button id="browse" type="button">Browse…</button>
+    </div>
+    <details>
+      <summary>Connection &amp; options</summary>
+      <div class="grid">
+        <div><label for="host">Pi address</label><input type="text" id="host" spellcheck="false"></div>
+        <div><label for="port">SSH port</label><input type="number" id="port" min="1" max="65535"></div>
+        <div><label for="user">SSH user</label><input type="text" id="user" spellcheck="false"></div>
+        <div><label for="remoteDir">Music folder on the Pi</label><input type="text" id="remoteDir" spellcheck="false"></div>
+        <div><label for="keyFile">SSH private key</label><input type="text" id="keyFile" spellcheck="false"></div>
+        <div><label for="knownHosts">known_hosts file</label><input type="text" id="knownHosts" spellcheck="false"></div>
+      </div>
+      <label for="ignore">Folders to ignore (relative to the music folder, comma-separated)</label>
+      <input type="text" id="ignore" spellcheck="false">
+    </details>
+    <div class="row" style="margin-top:10px">
+      <button id="save" type="button">Save settings</button>
+      <div class="msg grow" id="settingsMsg"></div>
+    </div>
+  </section>
+
+  <!-- Main controls -->
+  <section class="card" id="controls">
+    <div class="sync-buttons">
+      <button class="primary" data-mode="PUSH">PUSH TO PI<small>PC → Pi</small></button>
+      <button class="primary" data-mode="PULL">PULL FROM PI<small>Pi → PC</small></button>
+      <button class="primary" data-mode="MERGE">MERGE<small>Two-way sync</small></button>
+    </div>
+    <div class="row">
+      <progress id="progress" class="grow hidden" max="1" value="0"></progress>
+      <button id="cancel" class="hidden" type="button">Cancel</button>
+    </div>
+    <div id="status">Ready to sync.</div>
+    <pre id="log"></pre>
+  </section>
+
+  <!-- Conflicts -->
+  <section class="card hidden" id="conflictPanel">
+    <h2>Conflicts Found</h2>
+    <div class="section-note">These files changed on both sides. Select which version to keep for each file.</div>
+    <div class="panel-actions">
+      <button type="button" id="allLocal">All Local</button>
+      <button type="button" id="allRemote">All Remote</button>
+    </div>
+    <div class="list" id="conflictList"></div>
+    <button class="primary big" id="resolve" type="button"></button>
+  </section>
+
+  <!-- Deletions -->
+  <section class="card hidden" id="deletionPanel">
+    <h2>Confirm Deletions</h2>
+    <div class="section-note" id="deletionIntro"></div>
+    <div class="panel-actions">
+      <button type="button" id="deleteAll">Delete All</button>
+      <button type="button" id="keepAll">Keep All</button>
+    </div>
+    <div class="list" id="deletionList"></div>
+    <button class="primary big" id="confirmDeletions" type="button"></button>
+  </section>
+
+  <div style="text-align:right"><button id="quit" type="button">Quit</button></div>
+</main>
+
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("t") || "";
+const $ = (id) => document.getElementById(id);
+
+async function api(path, body) {
+  const opts = { headers: { "X-Token": token } };
+  if (body !== undefined) {
+    opts.method = "POST";
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+}
+
+function formatSize(b) {
+  return b >= 1048576 ? (b / 1048576).toFixed(2) + " MB" : Math.floor(b / 1024) + " KB";
+}
+function formatDate(sec) {
+  const d = new Date(sec * 1000), p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// ---- Settings ----
+const fields = ["localDir", "host", "port", "user", "remoteDir", "keyFile", "knownHosts"];
+function fillSettings(cfg) {
+  for (const f of fields) $(f).value = cfg[f] ?? "";
+  $("ignore").value = (cfg.ignoreFolders || []).join(", ");
+}
+function readSettings() {
+  const cfg = {};
+  for (const f of fields) cfg[f] = $(f).value;
+  cfg.port = parseInt(cfg.port, 10) || 0;
+  cfg.ignoreFolders = $("ignore").value.split(",").map((s) => s.trim()).filter(Boolean);
+  return cfg;
+}
+function settingsMsg(text, ok) {
+  $("settingsMsg").textContent = text;
+  $("settingsMsg").className = "msg grow" + (ok ? " ok" : "");
+}
+async function saveSettings() {
+  const cfg = await api("/api/config", readSettings());
+  fillSettings(cfg);
+  return cfg;
+}
+$("save").onclick = async () => {
+  try { await saveSettings(); settingsMsg("Saved.", true); } catch (e) { settingsMsg(e.message); }
+};
+$("browse").onclick = async () => {
+  try {
+    const r = await api("/api/browse", {});
+    if (r.path) { $("localDir").value = r.path; settingsMsg("Folder chosen. Click Save or start a sync.", true); }
+  } catch (e) { settingsMsg(e.message); }
+};
+
+// ---- Sync controls ----
+for (const btn of document.querySelectorAll("[data-mode]")) {
+  btn.onclick = async () => {
+    try {
+      await saveSettings();
+      settingsMsg("");
+      await api("/api/sync", { mode: btn.dataset.mode });
+      poll();
+    } catch (e) { settingsMsg(e.message); }
+  };
+}
+$("cancel").onclick = () => api("/api/cancel", {}).catch(() => {});
+$("quit").onclick = async () => {
+  if (lastState && lastState.syncing && !confirm("A sync is running. Cancel it and quit?")) return;
+  await api("/api/quit", {}).catch(() => {});
+  document.body.innerHTML = "<main><h1>Music Sync</h1><p>Closed. You can close this tab.</p></main>";
+};
+
+// ---- Conflicts ----
+let conflictKey = "", conflicts = [], choices = {};
+function renderConflicts() {
+  const list = $("conflictList");
+  list.replaceChildren();
+  for (const c of conflicts) {
+    const side = (which, label, size, time, newer) => {
+      const selected = choices[c.file] === which;
+      return el("div", { class: "side" + (selected ? " selected" : ""), onclick: () => { choices[c.file] = which; renderConflicts(); } },
+        el("div", { class: "title" }, (selected ? "◉ " : "○ ") + label, newer ? el("span", { class: "badge" }, " (Newer)") : ""),
+        el("div", { class: "meta" }, `Size: ${formatSize(size)} (${size} B)`),
+        el("div", { class: "meta" }, `Date: ${formatDate(time)}`));
+    };
+    list.append(el("div", { class: "conflict" },
+      el("div", { class: "name" }, c.file),
+      el("div", { class: "sides" },
+        side("local", "This PC", c.localSize, c.localTime, c.localTime > c.remoteTime),
+        side("remote", "Pi", c.remoteSize, c.remoteTime, c.remoteTime > c.localTime))));
+  }
+  const remaining = conflicts.filter((c) => !choices[c.file]).length;
+  $("resolve").textContent = remaining > 0 ? `Resolve & Continue (${remaining} unselected — skipped)` : "Resolve & Continue Sync";
+}
+$("allLocal").onclick = () => { for (const c of conflicts) choices[c.file] = "local"; renderConflicts(); };
+$("allRemote").onclick = () => { for (const c of conflicts) choices[c.file] = "remote"; renderConflicts(); };
+$("resolve").onclick = async () => {
+  await api("/api/conflicts", { choices }).catch((e) => alert(e.message));
+  poll();
+};
+
+// ---- Deletions ----
+let deletionKey = "", deletion = null, approved = {};
+function renderDeletions() {
+  const list = $("deletionList");
+  list.replaceChildren();
+  $("deletionIntro").textContent = deletion.keptAreRestored
+    ? "Checked files will be deleted. Unchecked files will be copied back."
+    : "Checked files will be deleted. Unchecked files are left as they are.";
+  const section = (onPi, title, note, warn) => {
+    const items = deletion.items.filter((i) => i.onPi === onPi);
+    if (!items.length) return;
+    list.append(el("div", { class: "section-title" }, `${title} (${items.length})`),
+      el("div", { class: "section-note" + (warn ? " warn" : "") }, note));
+    for (const it of items) {
+      const box = el("input", { type: "checkbox" });
+      box.checked = !!approved[it.id];
+      box.onchange = () => { approved[it.id] = box.checked; updateDeletionButton(); };
+      list.append(el("label", { class: "del-row" }, box,
+        el("div", {}, el("div", { class: "file" }, it.file),
+          el("div", { class: "meta" }, `${formatSize(it.size)} · ${formatDate(it.time)}`))));
+    }
+  };
+  section(true, "Deleted on this PC → remove from Pi", "Moved to Music/.trash on the Pi, so they can be recovered.", false);
+  section(false, "Deleted on Pi → remove from this PC", "Moved to the .trash folder inside your music folder, so they can be recovered.", false);
+  updateDeletionButton();
+}
+function updateDeletionButton() {
+  const count = deletion.items.filter((i) => approved[i.id]).length;
+  const kept = deletion.items.length - count;
+  $("confirmDeletions").textContent = count > 0 ? `Delete ${count}, keep ${kept} & continue` : "Keep all & continue";
+}
+$("deleteAll").onclick = () => { for (const i of deletion.items) approved[i.id] = true; renderDeletions(); };
+$("keepAll").onclick = () => { for (const i of deletion.items) approved[i.id] = false; renderDeletions(); };
+$("confirmDeletions").onclick = async () => {
+  const ids = deletion.items.filter((i) => approved[i.id]).map((i) => i.id);
+  await api("/api/deletions", { approved: ids }).catch((e) => alert(e.message));
+  poll();
+};
+
+// ---- Polling ----
+let lastState = null, lastLogLen = -1, pollTimer = null;
+function render(s) {
+  lastState = s;
+  for (const btn of document.querySelectorAll("[data-mode]")) btn.disabled = s.syncing;
+  $("save").disabled = s.syncing;
+  $("browse").disabled = s.syncing;
+  $("cancel").classList.toggle("hidden", !s.syncing);
+  const showProgress = s.syncing && s.progress > 0 && s.progress < 1;
+  $("progress").classList.toggle("hidden", !showProgress);
+  $("progress").value = s.progress;
+  $("status").textContent = s.status;
+  $("status").className = s.status.startsWith("Error") ? "error" : "";
+
+  const log = $("log");
+  if (s.log.length !== lastLogLen || (s.log.length && log.lastLine !== s.log[s.log.length - 1])) {
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+    log.textContent = s.log.join("\n");
+    log.lastLine = s.log[s.log.length - 1];
+    lastLogLen = s.log.length;
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  const ck = s.conflicts ? JSON.stringify(s.conflicts.map((c) => c.file)) : "";
+  if (ck !== conflictKey) {
+    conflictKey = ck;
+    conflicts = s.conflicts || [];
+    choices = {};
+    if (conflicts.length) renderConflicts();
+  }
+  $("conflictPanel").classList.toggle("hidden", !conflicts.length);
+
+  const dk = s.deletions ? JSON.stringify(s.deletions.items.map((i) => i.id)) : "";
+  if (dk !== deletionKey) {
+    deletionKey = dk;
+    deletion = s.deletions;
+    approved = {};
+    if (deletion) { for (const i of deletion.items) approved[i.id] = true; renderDeletions(); }
+  }
+  $("deletionPanel").classList.toggle("hidden", !deletion);
+  $("controls").classList.toggle("hidden", !!(conflicts.length || deletion));
+}
+async function poll() {
+  clearTimeout(pollTimer);
+  try { render(await api("/api/state")); } catch (e) { $("status").textContent = "Lost connection to the app: " + e.message; }
+  const busy = lastState && (lastState.syncing || lastState.conflicts || lastState.deletions);
+  pollTimer = setTimeout(poll, busy ? 500 : 2000);
+}
+
+api("/api/config").then(fillSettings).catch((e) => settingsMsg(e.message));
+poll();
+</script>
+</body>
+</html>

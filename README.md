@@ -1,0 +1,68 @@
+# Music Sync for Windows
+
+Two-way sync between a music folder on your PC and the Raspberry Pi: the Windows
+counterpart of the [Android app](https://github.com/RainTomorow/music-sync-app).
+One `.exe`, no installer, and it only runs while its window is open.
+
+## Download
+
+**[MusicSync.exe (latest build)](https://github.com/RainTomorow/music-sync-windows/releases/download/latest/MusicSync.exe)**:
+rebuilt automatically on every push to `main`. Put it anywhere and double-click it.
+
+Needs Windows 10/11 with the WebView2 runtime (built into Windows 11). Without it, the
+app opens in your default browser instead.
+
+## First run
+
+1. **Trust the Pi once.** The app checks the Pi's identity against your `known_hosts`.
+   If you've ever connected with `ssh pi@raspberrypi.local` and answered *yes*, you're set.
+2. **SSH key.** The app logs in with your SSH key (default `%USERPROFILE%\.ssh\id_ed25519`),
+   which must be in the Pi's `~/.ssh/authorized_keys` and have no passphrase. No passwords
+   are stored anywhere.
+3. **Music folder.** Enter your music folder (for example `D:\Music`) or use **Browse…**.
+   Everything else is under *Connection & options*.
+4. Press **MERGE**. The first sync for a folder never deletes anything; it records the
+   baseline that later syncs use to detect deletions and moves.
+
+## Buttons
+
+| | Behaviour |
+|---|---|
+| **PUSH TO PI** | The PC wins: uploads new/changed files and removes from the Pi what you deleted on the PC. |
+| **PULL FROM PI** | The Pi wins: downloads new/changed files and removes from the PC what was deleted on the Pi. |
+| **MERGE** | Applies changes from both sides. Only files changed on *both* sides show up as conflicts. |
+
+- **Deletions always need confirmation**, and nothing is erased. Deleted files go to
+  `Music/.trash` on the Pi (hidden by the web dashboard) or to `.trash` inside your PC music
+  folder. A file deleted on one side but edited on the other is kept.
+- **Moves and renames** (same size and date under a new path) are repeated on the other side
+  instead of re-transferring the file.
+- **Transfers are atomic**: a song is written to `<name>.tmp` and only renamed when complete.
+  **Cancel** stops mid-file and cleans up.
+- **Safety stop**: if either side suddenly looks empty (unplugged drive, wrong folder) while
+  files were synced before, the sync stops instead of deleting everything on the other side.
+- **Ignored**: hidden files and folders (`.trash`, `.nomedia`), `*.tmp`, `desktop.ini`,
+  `Thumbs.db`, and the folders you list (default: `SD Playlists`).
+- **Windows names**: Pi files whose names can't exist on Windows (`:` `?` `*`, a trailing dot,
+  or names differing only by case) are skipped and listed in the log.
+- **Playlists** (`.m3u`/`.m3u8`) are stored with paths relative to the music folder, which
+  works for playlists in the root of both `D:\Music` and the Pi's `Music` folder. Absolute
+  Windows paths, phone paths (`/storage/…/Music/…`) and SD-card style `Music/…` lines are
+  converted automatically.
+
+Settings, the per-folder sync record and a log live in `%APPDATA%\MusicSync\`.
+
+## Building
+
+CI (`.github/workflows/build.yml`) runs `go vet`, the unit tests and the build on Windows,
+then updates the `latest` release. Locally:
+
+```
+go mod tidy
+go test ./...
+go build -trimpath -ldflags "-s -w -H windowsgui" -o MusicSync.exe .
+```
+
+The sync decisions (`planner.go`) are a direct port of the Android app's `SyncPlanner.kt`
+and share its test cases, so both apps make the same decisions. A PC folder and a phone that
+sync with the same Pi each keep their own record of the last sync.

@@ -1,0 +1,51 @@
+name: Build Windows EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Resolve dependencies
+        run: go mod tidy
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: go build -trimpath -ldflags "-s -w -H windowsgui" -o MusicSync.exe .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MusicSync
+          path: MusicSync.exe
+
+      # One fixed download link that always has the newest build from main.
+      - name: Move the "latest" tag
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git tag -f latest
+          git push -f origin latest
+
+      - name: Publish "latest" release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest build
+          body: "Built from ${{ github.sha }}. Download MusicSync.exe and run it; no installer needed."
+          files: MusicSync.exe
