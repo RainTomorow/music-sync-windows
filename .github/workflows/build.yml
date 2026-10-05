@@ -34,7 +34,7 @@ jobs:
 
       # Symbols are kept on purpose: stripped (-s -w) Go binaries trip more antivirus heuristics.
       - name: Build
-        run: go build -trimpath -ldflags "-H windowsgui" -o MusicSync.exe .
+        run: go build -trimpath -ldflags "-H windowsgui -X main.version=1.0.${{ github.run_number }}" -o MusicSync.exe .
 
       - uses: actions/upload-artifact@v4
         with:

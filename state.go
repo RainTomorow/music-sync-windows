@@ -67,6 +67,15 @@ func newState() *State {
 	return s
 }
 
+// diag writes app lifecycle events to musicsync.log only (not the window's sync log).
+func (s *State) diag(format string, args ...any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.logFile != nil {
+		fmt.Fprintf(s.logFile, "%s [app] %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
+	}
+}
+
 func (s *State) logf(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	s.mu.Lock()

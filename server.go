@@ -24,7 +24,8 @@ type App struct {
 	cfg      Config
 	st       *State
 	lastSeen atomic.Int64 // UnixNano of the page's last API call: tells us the window is still open
-	byeAt    atomic.Int64 // UnixNano of the page's goodbye beacon (window closing or reloading)
+	byeAt      atomic.Int64 // UnixNano of the page's goodbye beacon (window closing or reloading)
+	serverDown atomic.Bool  // the UI server stopped; nothing can reach the app any more
 }
 
 func (a *App) touch() { a.lastSeen.Store(time.Now().UnixNano()) }
@@ -145,6 +146,7 @@ func (a *App) serve() (string, error) {
 	})
 	mux.HandleFunc("/api/bye", func(w http.ResponseWriter, r *http.Request) {
 		a.byeAt.Store(time.Now().UnixNano())
+		a.st.diag("Goodbye from the window (closing or reloading)")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
@@ -157,6 +159,7 @@ func (a *App) serve() (string, error) {
 
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host {
+			a.st.diag("Rejected %s %s: Host %q", r.Method, r.URL.Path, r.Host)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -166,6 +169,7 @@ func (a *App) serve() (string, error) {
 				got = r.URL.Query().Get("t") // navigator.sendBeacon can't set headers
 			}
 			if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+				a.st.diag("Rejected %s %s: missing or wrong token", r.Method, r.URL.Path)
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
@@ -179,7 +183,12 @@ func (a *App) serve() (string, error) {
 		}
 		mux.ServeHTTP(w, r)
 	})
-	go func() { _ = http.Serve(ln, guarded) }()
+	a.st.diag("UI server listening on %s", host)
+	go func() {
+		err := http.Serve(ln, guarded)
+		a.st.diag("UI server stopped: %v", err)
+		a.serverDown.Store(true)
+	}()
 	return "http://" + host + "/?t=" + token, nil
 }
 
