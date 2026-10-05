@@ -15,6 +15,18 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--pick-folder" {
+		// Child process that only shows the folder picker (see browseFolder).
+		path, err := pickFolderDialog()
+		if err != nil {
+			os.Exit(2)
+		}
+		fmt.Print(path)
+		return
+	}
+	// For testing: print the UI address instead of opening a window.
+	noWindow := len(os.Args) > 1 && os.Args[1] == "--no-window"
+
 	redirectCrashOutput()
 	// An earlier build gave the window its own Edge profile, which Edge signed into the user's
 	// Microsoft account. It's no longer used: remove it.
@@ -29,7 +41,10 @@ func main() {
 		os.Exit(1)
 	}
 	app.touch()
-	if err := openWindow(url); err != nil {
+	if noWindow {
+		fmt.Println(url)
+		app.st.diag("Started with --no-window; UI address printed to stdout")
+	} else if err := openWindow(url); err != nil {
 		app.st.diag("Edge window failed (%v); opening the default browser", err)
 		openBrowser(url)
 	} else {

@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -89,8 +91,24 @@ type browseInfo struct {
 	Image       int32
 }
 
-// browseFolder shows the standard Windows folder picker and returns the chosen path ("" if cancelled).
-func browseFolder(_ string) (string, error) {
+// browseFolder shows the Windows folder picker in a child copy of this exe ("--pick-folder") and
+// returns the chosen path ("" if cancelled). The dialog loads shell extensions (cloud drives,
+// archivers, antivirus menus) into whatever process shows it, and a misbehaving one can break that
+// process; in the main app that took down the UI server. In a child, the worst case is a failed pick.
+func browseFolder(start string) (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	out, err := exec.Command(self, "--pick-folder", start).Output()
+	if err != nil {
+		return "", fmt.Errorf("the folder picker exited with an error: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// pickFolderDialog runs in the "--pick-folder" child: the standard Windows folder picker.
+func pickFolderDialog() (string, error) {
 	// The dialog needs COM in single-threaded apartment mode on one fixed OS thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

@@ -139,7 +139,8 @@ func (a *App) serve() (string, error) {
 	mux.HandleFunc("/api/browse", func(w http.ResponseWriter, r *http.Request) {
 		picked, err := browseFolder(a.config().LocalDir)
 		if err != nil {
-			httpError(w, "folder picker failed: "+err.Error())
+			a.st.diag("Folder picker failed: %v", err)
+			httpError(w, err.Error())
 			return
 		}
 		writeJSON(w, map[string]string{"path": picked})
