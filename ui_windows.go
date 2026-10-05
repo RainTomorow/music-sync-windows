@@ -2,33 +2,49 @@ package main
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"unsafe"
 
-	webview2 "github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
 )
 
-// openWindow shows the UI in a native window (WebView2 ships with Windows 11).
-// It returns false if WebView2 isn't available, so the caller can fall back to the browser.
-func openWindow(url string) bool {
-	w := webview2.NewWithOptions(webview2.WebViewOptions{
-		AutoFocus: true,
-		WindowOptions: webview2.WindowOptions{
-			Title:  "Music Sync",
-			Width:  1000,
-			Height: 780,
-			Center: true,
-		},
-	})
-	if w == nil {
-		return false
+// findEdge locates Microsoft Edge, which ships with Windows 10/11.
+func findEdge() string {
+	for _, env := range []string{"ProgramFiles(x86)", "ProgramFiles", "LocalAppData"} {
+		if base := os.Getenv(env); base != "" {
+			p := filepath.Join(base, "Microsoft", "Edge", "Application", "msedge.exe")
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
 	}
-	defer w.Destroy()
-	w.Navigate(url)
-	w.Run()
-	return true
+	if p, err := exec.LookPath("msedge.exe"); err == nil {
+		return p
+	}
+	return ""
+}
+
+// openWindow shows the UI as an Edge "app" window (no tabs or address bar) with its own
+// small profile, so the returned process lives exactly as long as the window.
+// No embedded browser engine or in-memory DLL loading: those trip antivirus heuristics.
+func openWindow(url string) (*exec.Cmd, error) {
+	edge := findEdge()
+	if edge == "" {
+		return nil, errors.New("Microsoft Edge not found")
+	}
+	cmd := exec.Command(edge,
+		"--app="+url,
+		"--user-data-dir="+filepath.Join(appDir(), "window"),
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-background-mode",
+		"--window-size=1000,820",
+	)
+	return cmd, cmd.Start()
 }
 
 const (
@@ -38,6 +54,7 @@ const (
 	bifNewDialogStyle   = 0x00000040
 )
 
+// openBrowser is the fallback when Edge is missing: the default browser via ShellExecute.
 func openBrowser(url string) {
 	verb, _ := windows.UTF16PtrFromString("open")
 	target, _ := windows.UTF16PtrFromString(url)
@@ -51,14 +68,14 @@ func showError(msg string) {
 }
 
 var (
-	shell32                   = windows.NewLazySystemDLL("shell32.dll")
-	procSHBrowseForFolderW    = shell32.NewProc("SHBrowseForFolderW")
-	procSHGetPathFromIDListW  = shell32.NewProc("SHGetPathFromIDListW")
-	ole32                     = windows.NewLazySystemDLL("ole32.dll")
-	procCoTaskMemFree         = ole32.NewProc("CoTaskMemFree")
-	user32                    = windows.NewLazySystemDLL("user32.dll")
-	procGetForegroundWindow   = user32.NewProc("GetForegroundWindow")
-	errFolderNotOnFileSystem  = errors.New("that location isn't a regular folder")
+	shell32                  = windows.NewLazySystemDLL("shell32.dll")
+	procSHBrowseForFolderW   = shell32.NewProc("SHBrowseForFolderW")
+	procSHGetPathFromIDListW = shell32.NewProc("SHGetPathFromIDListW")
+	ole32                    = windows.NewLazySystemDLL("ole32.dll")
+	procCoTaskMemFree        = ole32.NewProc("CoTaskMemFree")
+	user32                   = windows.NewLazySystemDLL("user32.dll")
+	procGetForegroundWindow  = user32.NewProc("GetForegroundWindow")
+	errFolderNotOnFileSystem = errors.New("that location isn't a regular folder")
 )
 
 // BROWSEINFOW

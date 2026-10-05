@@ -136,6 +136,12 @@ func (s *State) start(cfg Config, mode SyncMode) error {
 	return nil
 }
 
+func (s *State) isSyncing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.syncing
+}
+
 func (s *State) cancelSync() {
 	s.mu.Lock()
 	cancel := s.cancel

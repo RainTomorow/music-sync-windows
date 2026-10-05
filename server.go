@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,10 +20,15 @@ var indexHTML []byte
 
 // App holds the current settings and the sync state behind the window.
 type App struct {
-	mu  sync.Mutex
-	cfg Config
-	st  *State
+	mu       sync.Mutex
+	cfg      Config
+	st       *State
+	lastSeen atomic.Int64 // UnixNano of the page's last API call: tells us the window is still open
 }
+
+func (a *App) touch() { a.lastSeen.Store(time.Now().UnixNano()) }
+
+func (a *App) idle() time.Duration { return time.Since(time.Unix(0, a.lastSeen.Load())) }
 
 func (a *App) config() Config {
 	a.mu.Lock()
@@ -154,6 +160,7 @@ func (a *App) serve() (string, error) {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
+			a.touch()
 			if r.URL.Path != "/api/state" && r.URL.Path != "/api/config" && r.Method != http.MethodPost {
 				http.Error(w, "use POST", http.StatusMethodNotAllowed)
 				return

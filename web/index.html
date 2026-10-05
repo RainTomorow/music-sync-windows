@@ -221,7 +221,8 @@ $("cancel").onclick = () => api("/api/cancel", {}).catch(() => {});
 $("quit").onclick = async () => {
   if (lastState && lastState.syncing && !confirm("A sync is running. Cancel it and quit?")) return;
   await api("/api/quit", {}).catch(() => {});
-  document.body.innerHTML = "<main><h1>Music Sync</h1><p>Closed. You can close this tab.</p></main>";
+  document.body.innerHTML = "<main><h1>Music Sync</h1><p>Closed. You can close this window.</p></main>";
+  window.close();
 };
 
 // ---- Conflicts ----
