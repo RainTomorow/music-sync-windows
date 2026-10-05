@@ -28,23 +28,22 @@ func findEdge() string {
 	return ""
 }
 
-// openWindow shows the UI as an Edge "app" window (no tabs or address bar) with its own
-// small profile, so the returned process lives exactly as long as the window.
+// openWindow shows the UI as an Edge "app" window (no tabs or address bar). InPrivate keeps Edge
+// from signing the window into the user's Microsoft account, syncing it or saving anything.
+// (A separate --user-data-dir profile gets signed in automatically, so it's not used.)
 // No embedded browser engine or in-memory DLL loading: those trip antivirus heuristics.
-func openWindow(url string) (*exec.Cmd, error) {
+func openWindow(url string) error {
 	edge := findEdge()
 	if edge == "" {
-		return nil, errors.New("Microsoft Edge not found")
+		return errors.New("Microsoft Edge not found")
 	}
-	cmd := exec.Command(edge,
-		"--app="+url,
-		"--user-data-dir="+filepath.Join(appDir(), "window"),
-		"--no-first-run",
-		"--no-default-browser-check",
-		"--disable-background-mode",
-		"--window-size=1000,820",
-	)
-	return cmd, cmd.Start()
+	cmd := exec.Command(edge, "--inprivate", "--app="+url, "--window-size=1000,820")
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// Edge hands the window to its already-running instance, so this process says nothing about
+	// the window's lifetime; the page's heartbeat does (see waitUntilClosed).
+	return cmd.Process.Release()
 }
 
 const (

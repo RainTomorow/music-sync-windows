@@ -9,8 +9,9 @@ One `.exe`, no installer, and it only runs while its window is open.
 **[MusicSync.exe (latest build)](https://github.com/RainTomorow/music-sync-windows/releases/download/latest/MusicSync.exe)**:
 rebuilt automatically on every push to `main`. Put it anywhere and double-click it.
 
-The window is a Microsoft Edge "app" window (no tabs or address bar; Edge ships with
-Windows 10/11). Closing it quits the app. Without Edge, it opens in your default browser.
+The window is a Microsoft Edge InPrivate "app" window (no tabs or address bar, never signed in
+or synced; Edge ships with Windows 10/11). Closing it quits the app. Without Edge, it opens in
+your default browser.
 
 **Antivirus:** the exe is unsigned, so a few machine-learning scanners may flag it as
 "suspicious" until it builds reputation. It's built by GitHub Actions from this repo; compare

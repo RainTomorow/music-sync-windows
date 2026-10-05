@@ -337,10 +337,13 @@ function render(s) {
 }
 async function poll() {
   clearTimeout(pollTimer);
-  try { render(await api("/api/state")); } catch (e) { $("status").textContent = "Lost connection to the app: " + e.message; }
+  try { render(await api("/api/state")); } catch (e) { $("status").textContent = "Music Sync has stopped. Close this window and start MusicSync.exe again."; }
   const busy = lastState && (lastState.syncing || lastState.conflicts || lastState.deletions);
   pollTimer = setTimeout(poll, busy ? 500 : 2000);
 }
+
+// Closing the window tells the app to exit (a reload polls again right away, so it doesn't).
+window.addEventListener("pagehide", () => navigator.sendBeacon("/api/bye?t=" + encodeURIComponent(token)));
 
 api("/api/config").then(fillSettings).catch((e) => settingsMsg(e.message));
 poll();

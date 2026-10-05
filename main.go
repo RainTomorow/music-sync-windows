@@ -5,10 +5,15 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
 func main() {
+	// An earlier build gave the window its own Edge profile, which Edge signed into the user's
+	// Microsoft account. It's no longer used: remove it.
+	_ = os.RemoveAll(filepath.Join(appDir(), "window"))
+
 	app := &App{cfg: loadConfig(), st: newState()}
 	url, err := app.serve()
 	if err != nil {
@@ -16,38 +21,24 @@ func main() {
 		os.Exit(1)
 	}
 	app.touch()
-
-	windowClosed := make(chan struct{})
-	if cmd, err := openWindow(url); err == nil {
-		go func() {
-			_ = cmd.Wait()
-			close(windowClosed)
-		}()
-	} else {
-		// No Edge: use the default browser; the page's Quit button or closing the tab ends the app.
-		openBrowser(url)
+	if err := openWindow(url); err != nil {
+		openBrowser(url) // no Edge: use the default browser
 	}
-	app.waitUntilClosed(windowClosed)
+	app.waitUntilClosed()
 	// Window gone: stop a running sync so it removes its temp files before we exit.
 	app.st.cancelAndWait(5 * time.Second)
 }
 
-// waitUntilClosed returns once nobody is looking at the UI any more: the Edge window process has
-// exited and the page stopped polling, or (browser fallback / hidden tab) nothing has polled for
-// a few minutes while no sync is running. The page polls every 0.5-2 s while open.
-func (a *App) waitUntilClosed(windowClosed <-chan struct{}) {
-	closed := false
-	for range time.Tick(2 * time.Second) {
-		select {
-		case <-windowClosed:
-			closed = true
-		default:
-		}
-		idle := a.idle()
-		if closed && idle > 10*time.Second {
+// waitUntilClosed returns once nobody is looking at the UI any more. Closing the window fires a
+// goodbye beacon; if the page doesn't poll again within a few seconds (a reload would), it's gone.
+// As a backstop, 3 minutes without any poll while no sync runs also ends the app (the page polls
+// every 0.5-2 s; minimised windows are throttled but still poll).
+func (a *App) waitUntilClosed() {
+	for range time.Tick(time.Second) {
+		if bye := a.byeAt.Load(); bye != 0 && a.lastSeen.Load() <= bye && time.Since(time.Unix(0, bye)) > 4*time.Second {
 			return
 		}
-		if !a.st.isSyncing() && idle > 3*time.Minute {
+		if !a.st.isSyncing() && a.idle() > 3*time.Minute {
 			return
 		}
 	}

@@ -24,6 +24,7 @@ type App struct {
 	cfg      Config
 	st       *State
 	lastSeen atomic.Int64 // UnixNano of the page's last API call: tells us the window is still open
+	byeAt    atomic.Int64 // UnixNano of the page's goodbye beacon (window closing or reloading)
 }
 
 func (a *App) touch() { a.lastSeen.Store(time.Now().UnixNano()) }
@@ -142,6 +143,10 @@ func (a *App) serve() (string, error) {
 		}
 		writeJSON(w, map[string]string{"path": picked})
 	})
+	mux.HandleFunc("/api/bye", func(w http.ResponseWriter, r *http.Request) {
+		a.byeAt.Store(time.Now().UnixNano())
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true})
 		go func() {
@@ -156,11 +161,17 @@ func (a *App) serve() (string, error) {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
-			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Token")), []byte(token)) != 1 {
+			got := r.Header.Get("X-Token")
+			if got == "" && r.URL.Path == "/api/bye" {
+				got = r.URL.Query().Get("t") // navigator.sendBeacon can't set headers
+			}
+			if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
-			a.touch()
+			if r.URL.Path != "/api/bye" {
+				a.touch()
+			}
 			if r.URL.Path != "/api/state" && r.URL.Path != "/api/config" && r.Method != http.MethodPost {
 				http.Error(w, "use POST", http.StatusMethodNotAllowed)
 				return
