@@ -60,7 +60,7 @@ then updates the `latest` release. Locally:
 ```
 go mod tidy
 go test ./...
-go build -trimpath -ldflags "-s -w -H windowsgui" -o MusicSync.exe .
+go build -trimpath -ldflags "-H windowsgui" -o MusicSync.exe .
 ```
 
 The sync decisions (`planner.go`) are a direct port of the Android app's `SyncPlanner.kt`

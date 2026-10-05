@@ -26,8 +26,15 @@ jobs:
       - name: Test
         run: go test ./...
 
+      # Version info + a standard manifest: unsigned exes without them look suspicious to AV heuristics.
+      - name: Version info and manifest
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          go-winres simply --arch amd64 --manifest gui --product-name "Music Sync" --file-description "Music Sync for Windows" --product-version "1.0.${{ github.run_number }}.0" --file-version "1.0.${{ github.run_number }}.0" --original-filename MusicSync.exe --copyright "RainTomorow"
+
+      # Symbols are kept on purpose: stripped (-s -w) Go binaries trip more antivirus heuristics.
       - name: Build
-        run: go build -trimpath -ldflags "-s -w -H windowsgui" -o MusicSync.exe .
+        run: go build -trimpath -ldflags "-H windowsgui" -o MusicSync.exe .
 
       - uses: actions/upload-artifact@v4
         with:
