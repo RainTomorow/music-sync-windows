@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -107,5 +109,15 @@ func TestConfigValidation(t *testing.T) {
 	cfg.LocalDir = "Music"
 	if cfg.validate() == nil {
 		t.Error("relative music folder should be rejected")
+	}
+}
+
+func TestSnapshotSendsEmptyListsNotNull(t *testing.T) {
+	data, err := json.Marshal((&State{}).snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"log":[]`) {
+		t.Errorf("fresh snapshot = %s, want \"log\":[] (the page reads log.length)", data)
 	}
 }

@@ -307,12 +307,12 @@ function render(s) {
   $("status").textContent = s.status;
   $("status").className = s.status.startsWith("Error") ? "error" : "";
 
-  const log = $("log");
-  if (s.log.length !== lastLogLen || (s.log.length && log.lastLine !== s.log[s.log.length - 1])) {
+  const log = $("log"), lines = s.log || [];
+  if (lines.length !== lastLogLen || (lines.length && log.lastLine !== lines[lines.length - 1])) {
     const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
-    log.textContent = s.log.join("\n");
-    log.lastLine = s.log[s.log.length - 1];
-    lastLogLen = s.log.length;
+    log.textContent = lines.join("\n");
+    log.lastLine = lines[lines.length - 1];
+    lastLogLen = lines.length;
     if (atBottom) log.scrollTop = log.scrollHeight;
   }
 
@@ -337,7 +337,16 @@ function render(s) {
 }
 async function poll() {
   clearTimeout(pollTimer);
-  try { render(await api("/api/state")); } catch (e) { $("status").textContent = "Music Sync has stopped. Close this window and start MusicSync.exe again."; }
+  let state = null;
+  try {
+    state = await api("/api/state");
+  } catch (e) {
+    // Only a failed request means the app is gone; a display bug must not claim that.
+    $("status").textContent = "Music Sync has stopped. Close this window and start MusicSync.exe again.";
+  }
+  if (state) {
+    try { render(state); } catch (e) { console.error(e); $("status").textContent = "Display error: " + e.message; }
+  }
   const busy = lastState && (lastState.syncing || lastState.conflicts || lastState.deletions);
   pollTimer = setTimeout(poll, busy ? 500 : 2000);
 }

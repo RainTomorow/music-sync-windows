@@ -108,7 +108,7 @@ func (s *State) snapshot() Snapshot {
 		Syncing:   s.syncing,
 		Status:    s.status,
 		Progress:  s.progress,
-		Log:       append([]string(nil), s.log...),
+		Log:       append(make([]string, 0, len(s.log)), s.log...), // [] not null: the page reads .length
 		Conflicts: s.conflicts,
 		Deletions: s.deletions,
 	}
