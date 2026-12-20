@@ -103,15 +103,21 @@ func unionKeys(local, remote FileStates, manifest map[string]ManifestEntry) []st
 	return keys
 }
 
-// planSync decides what to transfer.
+// planSync decides what to transfer. Must decide exactly like the Android app's planSync.
 //
-// PUSH: the PC wins. Uploads new/changed files and removes from the Pi what was deleted on the PC.
-// PULL: the Pi wins. Downloads new/changed files and removes from the PC what was deleted on the Pi.
-// MERGE: changes on either side are applied; only files changed on both sides are conflicts.
+// PUSH: a full overwrite of the Pi from the PC. Every PC file is uploaded, even one the Pi already has an
+//       identical copy of, and every file that exists only on the Pi is removed from it (moved to the Pi's
+//       trash), so the Pi ends up an exact copy.
+// PULL: the same in the other direction: every Pi file is downloaded and the PC ends up an exact copy.
+// MERGE: two-way. A file on only one side is copied to the other, unless it was on both sides at the last
+//        sync (then it was deleted on the other side, and the user chooses: delete it here too, or restore
+//        it; with autoMergeNewer, a copy edited since the last sync is restored without asking).
+//        A file that differs between the sides is a conflict the user resolves, or, with autoMergeNewer,
+//        the newer copy wins; copies with the same time but different content still ask.
 //
-// Deletions are only ever inferred for files in manifest (seen on both sides at the last
+// In MERGE, deletions are only ever inferred for files in manifest (seen on both sides at the last
 // successful sync), so a missing manifest means nothing is deleted.
-func planSync(mode SyncMode, local, remote FileStates, manifest map[string]ManifestEntry, canRenameLocal bool) *SyncPlan {
+func planSync(mode SyncMode, local, remote FileStates, manifest map[string]ManifestEntry, canRenameLocal, autoMergeNewer bool) *SyncPlan {
 	plan := &SyncPlan{}
 	var newLocal, newRemote []string
 
@@ -119,88 +125,95 @@ func planSync(mode SyncMode, local, remote FileStates, manifest map[string]Manif
 		l, hasL := local[f]
 		r, hasR := remote[f]
 		m, hasM := manifest[f]
-		localChanged := hasL && hasM && differs(f, l.Time, l.Size, m.LocalTime, m.LocalSize)
-		remoteChanged := hasR && hasM && differs(f, r.Time, r.Size, m.RemoteTime, m.RemoteSize)
+		// MERGE only: in sync at the last sync and untouched on both sides since. The content is the same even
+		// if the times don't match (e.g. a copy whose mtime couldn't be set). Not a change, not a conflict.
+		if mode == ModeMerge && hasL && hasR && hasM &&
+			!differs(f, l.Time, l.Size, m.LocalTime, m.LocalSize) &&
+			!differs(f, r.Time, r.Size, m.RemoteTime, m.RemoteSize) {
+			continue
+		}
 
-		switch {
-		case hasL && hasR:
-			if !differs(f, l.Time, l.Size, r.Time, r.Size) {
-				continue
-			}
-			// Untouched on both sides since the last sync
-			if hasM && !localChanged && !remoteChanged {
-				continue
-			}
-			switch mode {
-			case ModePush:
+		switch mode {
+		case ModePush:
+			switch {
+			case hasL:
 				plan.Upload = append(plan.Upload, f)
-			case ModePull:
+			case hasR:
+				plan.DeleteRemote = append(plan.DeleteRemote, f)
+			}
+
+		case ModePull:
+			switch {
+			case hasR:
 				plan.Download = append(plan.Download, f)
-			default:
+			case hasL:
+				plan.DeleteLocal = append(plan.DeleteLocal, f)
+			}
+
+		default: // MERGE
+			switch {
+			case hasL && hasR:
+				if !differs(f, l.Time, l.Size, r.Time, r.Size) {
+					continue
+				}
+				gap := l.Time - r.Time
 				switch {
-				case hasM && localChanged && !remoteChanged:
+				case autoMergeNewer && gap > 2:
 					plan.Upload = append(plan.Upload, f)
-				case hasM && remoteChanged && !localChanged:
+				case autoMergeNewer && gap < -2:
 					plan.Download = append(plan.Download, f)
 				default:
 					plan.Conflicts = append(plan.Conflicts, Conflict{f, l.Time, r.Time, l.Size, r.Size})
 				}
-			}
-		case hasL:
-			if !hasM {
-				if mode != ModePull {
+			case hasL:
+				if !hasM {
 					plan.Upload = append(plan.Upload, f)
 					newLocal = append(newLocal, f)
+					continue
 				}
-				continue
-			}
-			// Was on both sides, now gone from the Pi: deleted there. Local edits since then are never discarded.
-			switch mode {
-			case ModePush:
-				plan.Upload = append(plan.Upload, f)
-			case ModePull:
-				if !localChanged {
-					plan.DeleteLocal = append(plan.DeleteLocal, f)
-				}
-			default:
-				if localChanged {
+				// Was on both sides, now gone from the Pi: deleted there. The user chooses delete or restore,
+				// except that with autoMergeNewer a PC copy edited since the last sync is restored.
+				if autoMergeNewer && differs(f, l.Time, l.Size, m.LocalTime, m.LocalSize) {
 					plan.Upload = append(plan.Upload, f)
 				} else {
 					plan.DeleteLocal = append(plan.DeleteLocal, f)
 				}
-			}
-		case hasR:
-			if !hasM {
-				if mode != ModePush {
+			case hasR:
+				if !hasM {
 					plan.Download = append(plan.Download, f)
 					newRemote = append(newRemote, f)
+					continue
 				}
-				continue
-			}
-			// Was on both sides, now gone from the PC: deleted here. Pi edits since then are never discarded.
-			switch mode {
-			case ModePush:
-				if !remoteChanged {
-					plan.DeleteRemote = append(plan.DeleteRemote, f)
-				}
-			case ModePull:
-				plan.Download = append(plan.Download, f)
-			default:
-				if remoteChanged {
+				// Was on both sides, now gone from the PC: deleted here. The user chooses delete or restore,
+				// except that with autoMergeNewer a Pi copy edited since the last sync is restored.
+				if autoMergeNewer && differs(f, r.Time, r.Size, m.RemoteTime, m.RemoteSize) {
 					plan.Download = append(plan.Download, f)
 				} else {
 					plan.DeleteRemote = append(plan.DeleteRemote, f)
 				}
 			}
+			// Gone from both sides: nothing to do, its manifest entry is simply dropped.
 		}
-		// Gone from both sides: nothing to do, its manifest entry is simply dropped.
 	}
 
-	plan.DeleteRemote, plan.Upload, plan.RenameRemote = matchRenames(plan.DeleteRemote, newLocal, plan.Upload, local,
-		func(d string) FileState { m := manifest[d]; return FileState{m.LocalTime, m.LocalSize} })
+	// MERGE: a file about to be removed from one side plus a new file on that side with the same size and
+	// mtime is a move: repeat the move instead of transferring the file again. PUSH/PULL transfer everything,
+	// so newLocal/newRemote stay empty there and nothing is matched.
+	goneFromPC := func(d string) FileState {
+		if m, ok := manifest[d]; ok {
+			return FileState{m.LocalTime, m.LocalSize}
+		}
+		return remote[d]
+	}
+	goneFromPi := func(d string) FileState {
+		if m, ok := manifest[d]; ok {
+			return FileState{m.RemoteTime, m.RemoteSize}
+		}
+		return local[d]
+	}
+	plan.DeleteRemote, plan.Upload, plan.RenameRemote = matchRenames(plan.DeleteRemote, newLocal, plan.Upload, local, goneFromPC)
 	if canRenameLocal {
-		plan.DeleteLocal, plan.Download, plan.RenameLocal = matchRenames(plan.DeleteLocal, newRemote, plan.Download, remote,
-			func(d string) FileState { m := manifest[d]; return FileState{m.RemoteTime, m.RemoteSize} })
+		plan.DeleteLocal, plan.Download, plan.RenameLocal = matchRenames(plan.DeleteLocal, newRemote, plan.Download, remote, goneFromPi)
 	}
 	return plan
 }

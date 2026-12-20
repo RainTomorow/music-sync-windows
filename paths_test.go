@@ -23,7 +23,7 @@ func TestCanonicalizeLocalUsesPiSpellingForCaseOnlyDifferences(t *testing.T) {
 		t.Errorf("unrelated file lost: %v", got)
 	}
 	// So the planner sees one identical file, not an upload plus a download.
-	p := planSync(ModeMerge, got, remote, nil, true)
+	p := planSync(ModeMerge, got, remote, nil, true, false)
 	if len(p.Download) != 0 || !reflect.DeepEqual(p.Upload, []string{"Jazz/x.flac"}) {
 		t.Errorf("plan upload=%v download=%v, want only Jazz/x.flac uploaded", p.Upload, p.Download)
 	}

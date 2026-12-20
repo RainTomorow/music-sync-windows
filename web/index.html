@@ -59,6 +59,12 @@
   .del-row { display: flex; gap: 8px; align-items: flex-start; padding: 5px 2px; cursor: pointer; }
   .del-row .file { word-break: break-all; }
   .del-row .meta { font-size: 11px; color: var(--muted); }
+  .del-ask { padding: 5px 2px; }
+  .del-ask .file { word-break: break-all; }
+  .del-ask .meta { font-size: 11px; color: var(--muted); }
+  .del-ask .choices { display: flex; gap: 16px; margin-top: 3px; }
+  .del-ask .choices label, label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--text); font-size: 13px; margin: 0; cursor: pointer; }
+  label.check { margin: 0 0 10px; }
   .section-title { font-weight: 600; margin-top: 10px; }
   .section-note { font-size: 12px; color: var(--muted); }
   .section-note.warn { color: var(--error); }
@@ -102,6 +108,7 @@
       <button class="primary" data-mode="PULL">PULL FROM PI<small>Pi → PC</small></button>
       <button class="primary" data-mode="MERGE">MERGE<small>Two-way sync</small></button>
     </div>
+    <label class="check"><input type="checkbox" id="autoMergeNewer"> Auto-merge newer files (don't ask when one copy is newer)</label>
     <div class="row">
       <progress id="progress" class="grow hidden" max="1" value="0"></progress>
       <button id="cancel" class="hidden" type="button">Cancel</button>
@@ -113,7 +120,7 @@
   <!-- Conflicts -->
   <section class="card hidden" id="conflictPanel">
     <h2>Conflicts Found</h2>
-    <div class="section-note">These files changed on both sides. Select which version to keep for each file.</div>
+    <div class="section-note">These files differ between this PC and the Pi. Select which version to keep for each file.</div>
     <div class="panel-actions">
       <button type="button" id="allLocal">All Local</button>
       <button type="button" id="allRemote">All Remote</button>
@@ -124,7 +131,7 @@
 
   <!-- Deletions -->
   <section class="card hidden" id="deletionPanel">
-    <h2>Confirm Deletions</h2>
+    <h2 id="deletionTitle">Confirm Deletions</h2>
     <div class="section-note" id="deletionIntro"></div>
     <div class="panel-actions">
       <button type="button" id="deleteAll">Delete All</button>
@@ -179,12 +186,14 @@ const fields = ["localDir", "host", "port", "user", "remoteDir", "keyFile", "kno
 function fillSettings(cfg) {
   for (const f of fields) $(f).value = cfg[f] ?? "";
   $("ignore").value = (cfg.ignoreFolders || []).join(", ");
+  $("autoMergeNewer").checked = !!cfg.autoMergeNewer;
 }
 function readSettings() {
   const cfg = {};
   for (const f of fields) cfg[f] = $(f).value;
   cfg.port = parseInt(cfg.port, 10) || 0;
   cfg.ignoreFolders = $("ignore").value.split(",").map((s) => s.trim()).filter(Boolean);
+  cfg.autoMergeNewer = $("autoMergeNewer").checked;
   return cfg;
 }
 function settingsMsg(text, ok) {
@@ -196,6 +205,7 @@ async function saveSettings() {
   fillSettings(cfg);
   return cfg;
 }
+$("autoMergeNewer").onchange = () => saveSettings().catch((e) => settingsMsg(e.message));
 $("save").onclick = async () => {
   try { await saveSettings(); settingsMsg("Saved.", true); } catch (e) { settingsMsg(e.message); }
 };
@@ -255,40 +265,63 @@ $("resolve").onclick = async () => {
 };
 
 // ---- Deletions ----
+// approved[id]: true = delete, false = keep/restore, missing = not answered yet (MERGE asks about each file).
 let deletionKey = "", deletion = null, approved = {};
 function renderDeletions() {
   const list = $("deletionList");
   list.replaceChildren();
-  $("deletionIntro").textContent = deletion.keptAreRestored
-    ? "Checked files will be deleted. Unchecked files will be copied back."
+  const ask = deletion.keptAreRestored;
+  $("deletionTitle").textContent = ask ? "Deleted on One Side" : "Confirm Deletions";
+  $("keepAll").textContent = ask ? "Restore All" : "Keep All";
+  $("deletionIntro").textContent = ask
+    ? "These files were deleted on one side since the last sync. Choose for each: delete it on the other side too, or restore it."
     : "Checked files will be deleted. Unchecked files are left as they are.";
-  const section = (onPi, title, note, warn) => {
+  const section = (onPi, title, note) => {
     const items = deletion.items.filter((i) => i.onPi === onPi);
     if (!items.length) return;
     list.append(el("div", { class: "section-title" }, `${title} (${items.length})`),
-      el("div", { class: "section-note" + (warn ? " warn" : "") }, note));
+      el("div", { class: "section-note" }, note));
     for (const it of items) {
+      const meta = el("div", { class: "meta" }, `${formatSize(it.size)} · ${formatDate(it.time)}`);
+      if (ask) {
+        const choice = (value, label) => {
+          const radio = el("input", { type: "radio", name: "del:" + it.id });
+          radio.checked = approved[it.id] === value;
+          radio.onchange = () => { approved[it.id] = value; updateDeletionButton(); };
+          return el("label", {}, radio, label);
+        };
+        list.append(el("div", { class: "del-ask" }, el("div", { class: "file" }, it.file), meta,
+          el("div", { class: "choices" },
+            choice(true, onPi ? "Delete from Pi" : "Delete from this PC"),
+            choice(false, onPi ? "Restore to this PC" : "Restore to Pi"))));
+        continue;
+      }
       const box = el("input", { type: "checkbox" });
       box.checked = !!approved[it.id];
       box.onchange = () => { approved[it.id] = box.checked; updateDeletionButton(); };
-      list.append(el("label", { class: "del-row" }, box,
-        el("div", {}, el("div", { class: "file" }, it.file),
-          el("div", { class: "meta" }, `${formatSize(it.size)} · ${formatDate(it.time)}`))));
+      list.append(el("label", { class: "del-row" }, box, el("div", {}, el("div", { class: "file" }, it.file), meta)));
     }
   };
-  section(true, "Deleted on this PC → remove from Pi", "Moved to Music/.trash on the Pi, so they can be recovered.", false);
-  section(false, "Deleted on Pi → remove from this PC", "Moved to the .trash folder inside your music folder, so they can be recovered.", false);
+  section(true, ask ? "Deleted on this PC" : "Not on this PC → remove from Pi", "Deleting moves them to Music/.trash on the Pi, so they can be recovered.");
+  section(false, ask ? "Deleted on the Pi" : "Not on the Pi → remove from this PC", "Deleting moves them to the .trash folder inside your music folder, so they can be recovered.");
   updateDeletionButton();
 }
 function updateDeletionButton() {
-  const count = deletion.items.filter((i) => approved[i.id]).length;
+  const ask = deletion.keptAreRestored;
+  const unanswered = ask ? deletion.items.filter((i) => !(i.id in approved)).length : 0;
+  const count = deletion.items.filter((i) => approved[i.id] === true).length;
   const kept = deletion.items.length - count;
-  $("confirmDeletions").textContent = count > 0 ? `Delete ${count}, keep ${kept} & continue` : "Keep all & continue";
+  const keptWord = ask ? "restore" : "keep";
+  const btn = $("confirmDeletions");
+  btn.disabled = unanswered > 0;
+  btn.textContent = unanswered > 0 ? `Choose for ${unanswered} more file(s)`
+    : count > 0 ? `Delete ${count}, ${keptWord} ${kept} & continue`
+    : `${keptWord[0].toUpperCase() + keptWord.slice(1)} all & continue`;
 }
 $("deleteAll").onclick = () => { for (const i of deletion.items) approved[i.id] = true; renderDeletions(); };
 $("keepAll").onclick = () => { for (const i of deletion.items) approved[i.id] = false; renderDeletions(); };
 $("confirmDeletions").onclick = async () => {
-  const ids = deletion.items.filter((i) => approved[i.id]).map((i) => i.id);
+  const ids = deletion.items.filter((i) => approved[i.id] === true).map((i) => i.id);
   await api("/api/deletions", { approved: ids }).catch((e) => alert(e.message));
   poll();
 };
@@ -330,7 +363,8 @@ function render(s) {
     deletionKey = dk;
     deletion = s.deletions;
     approved = {};
-    if (deletion) { for (const i of deletion.items) approved[i.id] = true; renderDeletions(); }
+    // MERGE asks about each file with nothing pre-selected; PUSH/PULL pre-select every removal.
+    if (deletion) { if (!deletion.keptAreRestored) for (const i of deletion.items) approved[i.id] = true; renderDeletions(); }
   }
   $("deletionPanel").classList.toggle("hidden", !deletion);
   $("controls").classList.toggle("hidden", !!(conflicts.length || deletion));

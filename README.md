@@ -33,19 +33,25 @@ the SHA-256 on the release with your download.
 
 | | Behaviour |
 |---|---|
-| **PUSH TO PI** | The PC wins: uploads new/changed files and removes from the Pi what you deleted on the PC. |
-| **PULL FROM PI** | The Pi wins: downloads new/changed files and removes from the PC what was deleted on the Pi. |
-| **MERGE** | Applies changes from both sides. Only files changed on *both* sides show up as conflicts. |
+| **PUSH TO PI** | Full overwrite of the Pi: uploads every PC file (even ones the Pi already has) and removes Pi-only files. |
+| **PULL FROM PI** | Full overwrite of the PC: downloads every Pi file and removes PC-only files. |
+| **MERGE** | Two-way. Asks which copy to keep for every file that differs between the sides. |
 
-- **Deletions always need confirmation**, and nothing is erased. Deleted files go to
-  `Music/.trash` on the Pi (hidden by the web dashboard) or to `.trash` inside your PC music
-  folder. A file deleted on one side but edited on the other is kept.
-- **Moves and renames** (same size and date under a new path) are repeated on the other side
+- **Auto-merge newer files** (checkbox under the buttons): in MERGE the newer copy wins without asking.
+  Copies with the same date but different content still ask.
+- **Deleted on one side**: MERGE asks for each file whether to delete it on the other side too or restore
+  it; nothing is pre-selected. With *Auto-merge newer files*, a copy edited since the last sync is
+  restored without asking. PUSH/PULL list their removals for confirmation, all pre-selected.
+- **Nothing is erased.** Deleted files go to `Music/.trash` on the Pi (hidden by the web dashboard) or to
+  `.trash` inside your PC music folder.
+- **Moves and renames** (same size and date under a new path) are repeated on the other side in MERGE
   instead of re-transferring the file.
-- **Transfers are atomic**: a song is written to `<name>.tmp` and only renamed when complete.
-  **Cancel** stops mid-file and cleans up.
+- **Interrupted transfers can't corrupt songs**: a song is written to `<name>.tmp`, checked against the
+  expected size, and only then put in place of the old file. **Cancel** stops mid-file and cleans up;
+  `.tmp` files left by a crash or lost connection are removed at the start of the next sync.
 - **Safety stop**: if either side suddenly looks empty (unplugged drive, wrong folder) while
-  files were synced before, the sync stops instead of deleting everything on the other side.
+  files were synced before, or the source of a PUSH/PULL is empty, the sync stops instead of
+  deleting everything on the other side.
 - **Ignored**: hidden files and folders (`.trash`, `.nomedia`), `*.tmp`, `desktop.ini`,
   `Thumbs.db`, and the folders you list (default: `SD Playlists`).
 - **Windows names**: Pi files whose names can't exist on Windows (`:` `?` `*`, a trailing dot,

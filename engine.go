@@ -67,6 +67,15 @@ func runSync(ctx context.Context, cfg Config, mode SyncMode, st *State) error {
 		transferred: map[string]bool{},
 	}
 
+	// Leftovers from transfers interrupted in an earlier run (app closed, connection lost).
+	nowSec := time.Now().Unix()
+	if n := s.cleanRemoteLeftovers(s.remoteRoot, nowSec); n > 0 {
+		st.logf("Removed %d unfinished transfer(s) left on the Pi by an interrupted sync.", n)
+	}
+	if n := cleanLocalLeftovers(localRoot, nowSec); n > 0 {
+		st.logf("Removed %d unfinished transfer(s) left on this PC by an interrupted sync.", n)
+	}
+
 	st.setStatus(0, "Scanning the Pi and %s...", localRoot)
 	remote, err := s.scanRemote()
 	if err != nil {
@@ -100,11 +109,18 @@ func runSync(ctx context.Context, cfg Config, mode SyncMode, st *State) error {
 	if len(manifest) > 0 && len(s.remote) == 0 {
 		return fmt.Errorf("the Pi's %s folder looks empty, but %d files were synced before. Stopped so nothing gets deleted on this PC", cfg.RemoteDir, len(manifest))
 	}
-	if len(manifest) == 0 {
+	// Push/Pull make the other side an exact copy, so an empty source would wipe it.
+	if mode == ModePush && len(s.local) == 0 && len(s.remote) > 0 {
+		return fmt.Errorf("%s is empty, so Push would remove everything from the Pi. Stopped. Check the music folder", localRoot)
+	}
+	if mode == ModePull && len(s.remote) == 0 && len(s.local) > 0 {
+		return fmt.Errorf("the Pi's %s folder is empty, so Pull would remove everything from this PC. Stopped", cfg.RemoteDir)
+	}
+	if len(manifest) == 0 && mode == ModeMerge {
 		st.logf("First sync for this folder: nothing will be deleted; this run records the baseline.")
 	}
 
-	plan := planSync(mode, s.local, s.remote, manifest, true)
+	plan := planSync(mode, s.local, s.remote, manifest, true, cfg.AutoMergeNewer)
 
 	if len(plan.Conflicts) > 0 {
 		st.setStatus(-1, "Action required: %d conflicts. Choose which version to keep.", len(plan.Conflicts))
@@ -447,6 +463,15 @@ func (s *syncer) upload(key string) error {
 		}
 		return fmt.Errorf("uploading %s: %w", key, err)
 	}
+	// Only a complete copy may replace the old file.
+	if fi, err := s.sftp.Stat(tmp); err != nil || fi.Size() != size {
+		_ = s.sftp.Remove(tmp)
+		got := int64(-1)
+		if err == nil {
+			got = fi.Size()
+		}
+		return fmt.Errorf("upload of %s was incomplete (%d of %d bytes); the Pi's copy was left as it was", key, got, size)
+	}
 	if err := s.replaceRemote(tmp, remotePath); err != nil {
 		return err
 	}
@@ -477,20 +502,33 @@ func (s *syncer) download(key string) error {
 		return fmt.Errorf("opening %s on the Pi: %w", key, err)
 	}
 	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return fmt.Errorf("reading the size of %s on the Pi: %w", key, err)
+	}
+	expected := info.Size()
 
+	var got int64
 	if isPlaylist(key) {
 		var data []byte
 		if data, err = io.ReadAll(&ctxReader{ctx: s.ctx, r: src}); err == nil {
-			err = os.WriteFile(tmp, []byte(normalizePlaylist(string(data), s.localRoot, s.known)), 0o644)
+			got = int64(len(data))
+			if got == expected {
+				err = os.WriteFile(tmp, []byte(normalizePlaylist(string(data), s.localRoot, s.known)), 0o644)
+			}
 		}
 	} else {
 		var dst *os.File
 		if dst, err = os.Create(tmp); err == nil {
-			_, err = src.WriteTo(&ctxWriter{ctx: s.ctx, w: dst})
+			got, err = src.WriteTo(&ctxWriter{ctx: s.ctx, w: dst})
 			if closeErr := dst.Close(); err == nil {
 				err = closeErr
 			}
 		}
+	}
+	// Only a complete copy may replace the old file.
+	if err == nil && got != expected {
+		err = fmt.Errorf("incomplete (%d of %d bytes); this PC's copy was left as it was", got, expected)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -615,4 +653,66 @@ func (s *syncer) pruneLocalDirs(p string) {
 			return
 		}
 	}
+}
+
+// Every transfer is written to "<name>.tmp" first, checked against the expected size, and only then put in
+// place of the real file. A .tmp older than this is left over from an interrupted sync and is deleted.
+const staleTmpAgeSec = 15 * 60
+
+// isTransferLeftover matches "<song>.<ext>.tmp", the name a transfer in progress is written to.
+func isTransferLeftover(name string) bool {
+	l := strings.ToLower(name)
+	return strings.HasSuffix(l, ".tmp") && strings.Contains(strings.TrimSuffix(l, ".tmp"), ".")
+}
+
+// cleanRemoteLeftovers removes stale .tmp leftovers under dir on the Pi; hidden folders (.trash, ...) are skipped.
+func (s *syncer) cleanRemoteLeftovers(dir string, nowSec int64) int {
+	entries, err := s.sftp.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		p := path.Join(dir, name)
+		switch {
+		case e.IsDir():
+			removed += s.cleanRemoteLeftovers(p, nowSec)
+		case e.Mode().IsRegular() && isTransferLeftover(name) && nowSec-e.ModTime().Unix() > staleTmpAgeSec:
+			if s.sftp.Remove(p) == nil {
+				removed++
+			}
+		}
+	}
+	return removed
+}
+
+// cleanLocalLeftovers removes stale .tmp leftovers under dir on this PC; hidden folders are skipped.
+func cleanLocalLeftovers(dir string, nowSec int64) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if e.IsDir() {
+			removed += cleanLocalLeftovers(p, nowSec)
+			continue
+		}
+		if !e.Type().IsRegular() || !isTransferLeftover(name) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && nowSec-info.ModTime().Unix() > staleTmpAgeSec && os.Remove(p) == nil {
+			removed++
+		}
+	}
+	return removed
 }

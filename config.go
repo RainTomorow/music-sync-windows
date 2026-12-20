@@ -23,6 +23,8 @@ type Config struct {
 	RemoteDir     string   `json:"remoteDir"`
 	LocalDir      string   `json:"localDir"`
 	IgnoreFolders []string `json:"ignoreFolders"`
+	// MERGE: let the newer copy win instead of asking (equal times with different content still ask).
+	AutoMergeNewer bool `json:"autoMergeNewer"`
 }
 
 func appDir() string {
